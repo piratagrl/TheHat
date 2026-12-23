@@ -150,6 +150,8 @@ function setupSheet() {
   });
   // Always ensure AdminEmail stays locked to brittanyjreath@gmail.com
   setSetting_('AdminEmail', LOCKED_ADMIN_EMAIL);
+  // Sync ActiveYear, Cutoff, DrawDate, and DrawStatus to the automatic Oct 1 - Jan 15 calendar
+  ensureCurrentSeason_();
 
   // 2. Members Tab — pre-populate the Shelley family roster if empty
   var membersSheet = ensureTab_(ss, TABS.MEMBERS, MEMBER_HEADERS);
@@ -192,7 +194,7 @@ function setupSheet() {
 
 /**
  * OPTIONAL: Run this manually from the Apps Script Editor ONLY if you want
- * sample 2024 & 2025 history added to YearlyEntries to preview the
+ * sample 2024 & 2025 history added to YearlyEntries to populate the
  * Past Christmases tab. It skips any year+member row that already exists.
  */
 function seedSamplePastYears() {
@@ -493,8 +495,9 @@ function friendlyError_(err) {
 // ============================================================================
 
 function handleGetPublicState_() {
+  var season = ensureCurrentSeason_();
   var settings = getSettingsMap_();
-  var activeYear = Number(settings.ActiveYear) || new Date().getFullYear();
+  var activeYear = Number(settings.ActiveYear) || season.seasonYear;
   var drawDate = settings.DrawDate || '';
   var members = getAllMembers_()
     .filter(function (m) {
@@ -521,7 +524,7 @@ function handleGetPublicState_() {
     ok: true,
     settings: {
       familyName: settings.FamilyName || 'The Hat',
-      activeYear: Number(settings.ActiveYear) || new Date().getFullYear(),
+      activeYear: activeYear,
       masterPriceLimit: Number(settings.MasterPriceLimit) || 50,
       entryCutoffDate: settings.EntryCutoffDate || '',
       drawDate: settings.DrawDate || '',
@@ -529,6 +532,7 @@ function handleGetPublicState_() {
       googleClientId: settings.GoogleClientId || '',
       hasAdminPin: Boolean(settings.AdminPinHash),
       adminEmailConfigured: true,
+      season: season,
     },
     roster: members,
   };
@@ -543,6 +547,8 @@ function handleRequestCode_(body) {
   if (!isValidEmail_(email)) {
     return { ok: false, error: 'Please enter a valid email address.' };
   }
+  var lockErr = checkSeasonLock_(email);
+  if (lockErr) return lockErr;
 
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ensureTab_(ss, TABS.AUTH_CODES, AUTH_HEADERS);
@@ -613,6 +619,8 @@ function handleVerifyCode_(body) {
   if (!isValidEmail_(email)) {
     return { ok: false, error: 'Please enter a valid email address.' };
   }
+  var lockErr = checkSeasonLock_(email);
+  if (lockErr) return lockErr;
   if (!/^\d{6}$/.test(code)) {
     return { ok: false, error: 'Please enter the 6-digit code from your email.' };
   }
@@ -696,6 +704,8 @@ function handleSignInGoogle_(body) {
   if (!isValidEmail_(email)) {
     return { ok: false, error: 'Could not read a valid email from your Google account.' };
   }
+  var lockErr = checkSeasonLock_(email);
+  if (lockErr) return lockErr;
 
   var firstNameOnly = String(info.name || '').trim().split(/\s+/)[0] || '';
   return createLoginSessionResponse_(email, firstNameOnly);
@@ -817,13 +827,16 @@ function handleConfirmProfile_(body) {
 
 function handleGetUserDashboard_(body) {
   var session = requireSession_(body);
+  var lockErr = checkSeasonLock_(session.email);
+  if (lockErr) return lockErr;
   var member = getSessionMember_(session);
   if (!member) {
     return { ok: false, error: 'Profile setup incomplete. Please confirm your name first.' };
   }
 
+  var season = ensureCurrentSeason_();
   var settings = getSettingsMap_();
-  var activeYear = Number(settings.ActiveYear) || new Date().getFullYear();
+  var activeYear = Number(settings.ActiveYear) || season.seasonYear;
   var drawStatus = settings.DrawStatus === 'drawn' ? 'drawn' : 'pre_draw';
   var allMembers = getAllMembers_();
   var membersById = {};
@@ -979,7 +992,9 @@ function handleGetUserDashboard_(body) {
 }
 
 function handleSaveJammyChecklist_(body) {
-  requireSession_(body);
+  var session = requireSession_(body);
+  var lockErr = checkSeasonLock_(session.email);
+  if (lockErr) return lockErr;
   var settings = getSettingsMap_();
   var activeYear = Number(settings.ActiveYear) || new Date().getFullYear();
   var yearKey = String(activeYear);
@@ -1018,6 +1033,8 @@ function handleSaveJammyChecklist_(body) {
 
 function handleSaveKidWishes_(body) {
   var session = requireSession_(body);
+  var lockErr = checkSeasonLock_(session.email);
+  if (lockErr) return lockErr;
   var caller = getSessionMember_(session);
   if (!caller) return { ok: false, error: 'Profile setup incomplete.' };
 
@@ -1069,6 +1086,8 @@ function handleSaveKidWishes_(body) {
 
 function handleSaveSizes_(body) {
   var session = requireSession_(body);
+  var lockErr = checkSeasonLock_(session.email);
+  if (lockErr) return lockErr;
   var caller = getSessionMember_(session);
   if (!caller) return { ok: false, error: 'Profile setup incomplete.' };
 
@@ -1104,6 +1123,8 @@ function handleSaveSizes_(body) {
 
 function handleToggleKidWishClaim_(body) {
   var session = requireSession_(body);
+  var lockErr = checkSeasonLock_(session.email);
+  if (lockErr) return lockErr;
   var caller = getSessionMember_(session);
   if (!caller) return { ok: false, error: 'Profile setup incomplete.' };
 
@@ -1160,6 +1181,8 @@ function handleToggleKidWishClaim_(body) {
 
 function handleSaveEntry_(body) {
   var session = requireSession_(body);
+  var lockErr = checkSeasonLock_(session.email);
+  if (lockErr) return lockErr;
   var member = getSessionMember_(session);
   if (!member) return { ok: false, error: 'Profile setup incomplete.' };
 
@@ -1219,6 +1242,8 @@ function handleSaveEntry_(body) {
 
 function handleSavePurchase_(body) {
   var session = requireSession_(body);
+  var lockErr = checkSeasonLock_(session.email);
+  if (lockErr) return lockErr;
   var member = getSessionMember_(session);
   if (!member) return { ok: false, error: 'Profile setup incomplete.' };
 
@@ -1242,6 +1267,8 @@ function handleSavePurchase_(body) {
 
 function handleSaveReceived_(body) {
   var session = requireSession_(body);
+  var lockErr = checkSeasonLock_(session.email);
+  if (lockErr) return lockErr;
   var member = getSessionMember_(session);
   if (!member) return { ok: false, error: 'Profile setup incomplete.' };
 
@@ -1301,8 +1328,9 @@ function handleClaimOrVerifyAdmin_(body) {
 
 function handleGetAdminData_(body) {
   requireAdmin_(body);
+  var season = ensureCurrentSeason_();
   var settings = getSettingsMap_();
-  var activeYear = Number(settings.ActiveYear) || new Date().getFullYear();
+  var activeYear = Number(settings.ActiveYear) || season.seasonYear;
   var members = getAllMembers_();
   var entries = getAllEntries_();
   var rules = parseJsonSafe_(settings.ExclusionGroupsJson, []);
@@ -2148,6 +2176,97 @@ function parseJsonSafe_(raw, fallback) {
   } catch (e) {
     return fallback;
   }
+}
+
+var SEASON_LOCKED_MESSAGE = 'Christmas is packed up for now! The Hat will reopen on October 1st for a whole new Christmas season.';
+
+function pad2_(n) {
+  return n < 10 ? '0' + n : String(n);
+}
+
+/**
+ * Computes US Thanksgiving (4th Thursday of November) as YYYY-MM-DD.
+ */
+function getThanksgivingDateStr_(year) {
+  var nov1 = new Date(Date.UTC(year, 10, 1));
+  var dow = nov1.getUTCDay();
+  var firstThursday = 1 + ((4 - dow + 7) % 7);
+  var fourthThursday = firstThursday + 21;
+  return year + '-11-' + pad2_(fourthThursday);
+}
+
+function subtractDaysDateStr_(isoDate, days) {
+  var parts = isoDate.split('-').map(Number);
+  var dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] - days));
+  return dt.getUTCFullYear() + '-' + pad2_(dt.getUTCMonth() + 1) + '-' + pad2_(dt.getUTCDate());
+}
+
+/**
+ * Automatic season window (evaluated in script/sheet timezone):
+ *   Open:   October 1 (year) through January 15 (year + 1) -> seasonYear = year
+ *   Locked: January 16 through September 30 -> packed up until October 1 (year)
+ */
+function getSeasonState_(now) {
+  var tz = Session.getScriptTimeZone() || 'America/Chicago';
+  var todayStr = Utilities.formatDate(now || new Date(), tz, 'yyyy-MM-dd');
+  var parts = todayStr.split('-').map(Number);
+  var year = parts[0];
+  var month = parts[1];
+  var day = parts[2];
+
+  var isOpen = month >= 10 || (month === 1 && day <= 15);
+  var seasonYear = month >= 10 ? year : year - 1;
+  var reopenYear = month >= 10 ? year + 1 : year;
+  var reopensDate = reopenYear + '-10-01';
+  var closesDate = reopenYear + '-01-15';
+
+  var todayUtc = Date.UTC(year, month - 1, day);
+  var reopenUtc = Date.UTC(reopenYear, 9, 1);
+  var daysUntilReopen = Math.max(0, Math.round((reopenUtc - todayUtc) / 86400000));
+
+  return {
+    isOpen: isOpen,
+    seasonYear: seasonYear,
+    reopensDate: reopensDate,
+    closesDate: closesDate,
+    daysUntilReopen: daysUntilReopen,
+  };
+}
+
+/**
+ * Automatically rolls ActiveYear, Thanksgiving EntryCutoffDate / DrawDate, and
+ * DrawStatus forward every October 1st — zero manual updates or triggers needed.
+ * All previous years stay safely archived in YearlyEntries and JammyChecklistJson.
+ */
+function ensureCurrentSeason_() {
+  var season = getSeasonState_();
+  var settings = getSettingsMap_();
+  var storedYear = Number(settings.ActiveYear) || 0;
+
+  if (season.isOpen && season.seasonYear > storedYear) {
+    var drawDate = getThanksgivingDateStr_(season.seasonYear);
+    var cutoffDate = subtractDaysDateStr_(drawDate, 1);
+    setSetting_('ActiveYear', String(season.seasonYear));
+    setSetting_('EntryCutoffDate', cutoffDate);
+    setSetting_('DrawDate', drawDate);
+    setSetting_('DrawStatus', 'pre_draw');
+  }
+  return season;
+}
+
+/**
+ * Enforces the Jan 16 - Sep 30 lock server-side for non-admin accounts.
+ * Brittany (LOCKED_ADMIN_EMAIL) can still sign in anytime to manage the roster or settings.
+ */
+function checkSeasonLock_(email) {
+  var season = ensureCurrentSeason_();
+  if (season.isOpen) return null;
+  if (normalizeEmail_(email) === normalizeEmail_(LOCKED_ADMIN_EMAIL)) return null;
+  return {
+    ok: false,
+    seasonLocked: true,
+    error: SEASON_LOCKED_MESSAGE,
+  };
 }
 
 function isPastDate_(isoDate) {
